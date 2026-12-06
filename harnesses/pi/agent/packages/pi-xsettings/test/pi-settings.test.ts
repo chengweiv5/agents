@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import {
+	existsSync,
 	mkdtempSync,
 	readFileSync,
 	rmSync,
@@ -79,6 +80,26 @@ describe("Pi settings reconciliation", () => {
 		const before = [f.tomlPath, f.jsonPath, f.baselinePath].map((path) => readFileSync(path, "utf8"));
 		await f.sync.reconcile();
 		expect([f.tomlPath, f.jsonPath, f.baselinePath].map((path) => readFileSync(path, "utf8"))).toEqual(before);
+	});
+
+	test("does not take the settings lock when there is nothing to write", async () => {
+		const f = fixture('[appearance]\npi.theme = "dark"\n');
+		await f.sync.reconcile();
+		// A Pi process that exits mid-reconcile leaves this directory behind, and
+		// proper-lockfile then rejects every writer until its stale window passes.
+		mkdirSync(`${f.jsonPath}.lock`);
+		const result = await f.sync.reconcile();
+		expect(result.conflicts).toEqual([]);
+		expect(existsSync(`${f.jsonPath}.lock`)).toBe(true);
+	});
+
+	test("releases the settings lock before it resolves a write", async () => {
+		const f = fixture();
+		await f.sync.reconcile();
+		writeFileSync(f.tomlPath, '[appearance]\npi.theme = "dark"\n');
+		await f.sync.reconcile();
+		expect(readFileSync(f.jsonPath, "utf8")).toContain('"theme": "dark"');
+		expect(existsSync(`${f.jsonPath}.lock`)).toBe(false);
 	});
 
 	test("preserves initial disagreement until the user explicitly resolves it", async () => {
